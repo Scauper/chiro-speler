@@ -109,7 +109,7 @@ function question(s) {
   let body = '';
   if (s.kind === 'mc') body = s.opties.map((o, i) => `<button class="o${i}${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${s.letters ? L[i] + ' · ' : ''}${esc(o)}</button>`).join('');
   if (s.kind === 'stem') body = '<p>Stem op een ander team:</p>' + st.teams.map((n, i) => i === team ? '' : `<button class="team${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${esc(n)}</button>`).join('');
-  if (s.kind === 'open') body = `<input id="txt" maxlength="80" autocomplete="off" placeholder="Jullie antwoord" value="${esc(mine[s.id] ?? '')}"><button class="o1" data-a="send">Verstuur ✈️</button>`;
+  if (s.kind === 'open') body = `<input id="txt" maxlength="120" autocomplete="off" placeholder="Jullie antwoord" value="${esc(mine[s.id] ?? '')}"><button class="o1" data-a="send">Verstuur ✈️</button>`;
   return head + body + '<p class="msg small" id="ack"></p>';
 }
 
