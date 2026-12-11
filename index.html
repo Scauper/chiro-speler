@@ -54,7 +54,7 @@ const q = new URLSearchParams(location.search);
 const broker = /^wss:\/\/\S+$/.test(q.get('b') || '') ? q.get('b') : DEFAULT_BROKER;
 let kamer = clean((q.get('k') || '').toLowerCase()) || clean(localStorage.getItem('kamer'));
 const dev = localStorage.getItem('dev') || (() => { const d = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('dev', d); return d; })();
-let team = null, st = null, client = null, online = false, key = '', note = '', stealPick = false;
+let team = null, st = null, client = null, online = false, key = '', note = '', stealPick = null; // stealPick = 'steal' | 'ohio' tijdens het kiezen van een team
 const mine = {}; // slide-id → ons antwoord (alleen voor weergave)
 
 function setTeam(t) {
@@ -104,7 +104,7 @@ function draw() {
   }
   if (st.claims[team] !== dev) { send({ t: 'join' }); return view('koppel', () => '<p class="msg big">🔗</p><p class="msg">Koppelen…</p>'); }
   const s = st.slide;
-  const fresh = view(`q|${s.id}|${s.open}|${s.kind}|${team}|${JSON.stringify(st.teams)}|${JSON.stringify((st.power || [])[team])}|${s.boostOk}|${s.allinOk}|${stealPick}`, () => question(s) + powers(s));
+  const fresh = view(`q|${s.id}|${s.open}|${s.kind}|${team}|${JSON.stringify(st.teams)}|${JSON.stringify((st.power || [])[team])}|${s.boostOk}|${s.allinOk}|${s.fiftyOk}|${stealPick}|${(st.ohio || [])[team]}|${JSON.stringify((st.fifty || [])[team])}|${(st.shield || [])[team]}`, () => question(s) + powers(s));
   if (fresh && s.open && navigator.vibrate) navigator.vibrate(60);
   const ack = document.getElementById('ack');
   if (ack) {
@@ -125,7 +125,13 @@ function question(s) {
   }
   if (!s.open) return head + `<p class="msg big">🔒</p><p class="msg">Antwoorden gesloten</p>${mine[s.id] != null ? `<p class="msg">Jullie antwoord: <b>${esc(label(s, mine[s.id]))}</b></p>` : ''}<p class="msg small" id="ack"></p>`;
   let body = '';
-  if (s.kind === 'mc') body = s.opties.map((o, i) => `<button class="o${i}${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${s.letters ? L[i] + ' · ' : ''}${esc(o)}</button>`).join('');
+  if (s.kind === 'mc') {
+    // Ohio Mode: andere volgorde (bv. B D A C), de letters blijven bij hun antwoord. Huss Weg: 2 foute weg.
+    const ohio = (st.ohio || [])[team], weg = (st.fifty || [])[team] || [];
+    const orde = ohio ? ({ 2: [1, 0], 3: [2, 0, 1], 4: [1, 3, 0, 2] }[s.opties.length] || s.opties.map((_, i) => i)) : s.opties.map((_, i) => i);
+    body = (ohio ? '<p class="msg small">🌀 Ohio Mode! Jullie antwoorden staan door elkaar.</p>' : '') + (weg.length ? '<p class="msg small">✂️ Huss Weg: 2 foute antwoorden zijn weg.</p>' : '')
+      + orde.filter(i => !weg.includes(i)).map(i => `<button class="o${i}${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${s.letters ? L[i] + ' · ' : ''}${esc(s.opties[i])}</button>`).join('');
+  }
   if (s.kind === 'stem') body = '<p>Stem op een ander team:</p>' + st.teams.map((n, i) => i === team ? '' : `<button class="team${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${esc(n)}</button>`).join('');
   if (s.kind === 'open') body = `<input id="txt" maxlength="120" autocomplete="off" placeholder="Jullie antwoord" value="${esc(mine[s.id] ?? '')}"><button class="o1" data-a="send">Verstuur ✈️</button>`;
   return head + body + '<p class="msg small" id="ack"></p>';
@@ -134,9 +140,9 @@ function question(s) {
 // Power-ups: 1x per spel. De laptop controleert of het mag en past de punten toe.
 function powers(s) {
   if (!st.powerups || !st.power) return '';
-  if (stealPick) return `<div class="pw"><p>🍟 Van welk team pik je 2 punten?</p>${st.teams.map((n, i) => i === team ? '' : `<button class="team" data-a="steal" data-i="${i}">${esc(n)}</button>`).join('')}<button class="link" data-a="stealcancel">annuleren</button></div>`;
-  const used = st.power[team] || {}, ok = { boost: s.boostOk, steal: st.teams.length > 1, allin: s.allinOk };
-  return `<div class="pw"><p>Power-ups (elk 1× per spel)</p>${st.powerups.map(p => `<button class="pwb" data-a="pw" data-id="${esc(p.id)}"${used[p.id] || !ok[p.id] ? ' disabled' : ''}>${p.icon} ${esc(p.naam)}${used[p.id] ? ' · gebruikt' : !ok[p.id] ? ' · niet nu' : ''}</button>`).join('')}</div>`;
+  if (stealPick) return `<div class="pw"><p>${stealPick === 'steal' ? '🍟 Van welk team pik je 2 punten?' : '🌀 Bij welk team zet je de antwoorden door elkaar?'}</p>${st.teams.map((n, i) => i === team ? '' : `<button class="team" data-a="steal" data-i="${i}">${esc(n)}</button>`).join('')}<button class="link" data-a="stealcancel">annuleren</button></div>`;
+  const used = st.power[team] || {}, ok = { boost: s.boostOk, steal: st.teams.length > 1, allin: s.allinOk, ohio: s.boostOk && st.teams.length > 1, fifty: s.fiftyOk, shield: true };
+  return `<div class="pw"><p>Power-ups (elk 1× per spel)</p>${st.powerups.map(p => `<button class="pwb" data-a="pw" data-id="${esc(p.id)}"${used[p.id] || !ok[p.id] ? ' disabled' : ''}>${p.icon} ${esc(p.naam)}${p.id === 'shield' && (st.shield || [])[team] ? ' · actief' : used[p.id] ? ' · gebruikt' : !ok[p.id] ? ' · niet nu' : ''}</button>`).join('')}</div>`;
 }
 
 // De meme met jullie tekst erop, live terwijl je typt. --w = breedte van de foto, voor de lettergrootte.
@@ -182,11 +188,11 @@ app.addEventListener('click', e => {
   }
   if (a === 'pw') {
     const id = b.dataset.id, p = st.powerups.find(x => x.id === id);
-    if (id === 'steal') { stealPick = true; key = ''; return draw(); }
+    if (id === 'steal' || id === 'ohio') { stealPick = id; key = ''; return draw(); }
     if (p && confirm(`${p.icon} ${p.naam}\n${p.uitleg}\n\nNu inzetten?`)) send({ t: 'power', id });
   }
-  if (a === 'steal' && confirm(`2 punten pikken van ${st.teams[i]}?`)) { send({ t: 'power', id: 'steal', target: i }); stealPick = false; key = ''; draw(); }
-  if (a === 'stealcancel') { stealPick = false; key = ''; draw(); }
+  if (a === 'steal' && confirm(stealPick === 'steal' ? `2 punten pikken van ${st.teams[i]}?` : `Ohio Mode op ${st.teams[i]}?`)) { send({ t: 'power', id: stealPick, target: i }); stealPick = null; key = ''; draw(); }
+  if (a === 'stealcancel') { stealPick = null; key = ''; draw(); }
 });
 app.addEventListener('input', e => {
   if (!e.target.classList.contains('mv')) return;
