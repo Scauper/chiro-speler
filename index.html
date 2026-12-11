@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0b1e">
+<title>Brainrot Gameshow · speler</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0d0b1e; color: #fff; font-family: system-ui, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  #app { max-width: 520px; margin: 0 auto; padding: 14px 16px 40px; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; opacity: .85; }
+  .dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: #f55; }
+  .dot.ok { background: #22c55e; }
+  h1 { font-size: 28px; margin: 16px 0 4px; text-shadow: -2px 0 #25F4EE, 2px 0 #FE2C55; }
+  .nr { opacity: .7; margin: 0 0 14px; }
+  button { display: block; width: 100%; margin: 10px 0; padding: 18px; border: 0; border-radius: 16px; font: inherit; font-size: 22px; font-weight: 800; text-align: left; color: #111; background: #eee; cursor: pointer; }
+  button:disabled { opacity: .35; }
+  .o0 { background: #FE2C55; color: #fff; } .o1 { background: #25F4EE; } .o2 { background: #FFD23F; } .o3 { background: #9B5DE5; color: #fff; }
+  .team { background: #26234d; color: #fff; }
+  .sel { outline: 5px solid #fff; outline-offset: -5px; transform: scale(1.02); }
+  .link { display: inline; width: auto; margin: 0; padding: 2px 4px; background: none; color: #aaa; font-size: 14px; font-weight: 400; text-decoration: underline; }
+  input { width: 100%; padding: 16px; font: inherit; font-size: 22px; border: 2px solid #444; border-radius: 14px; background: #1a1836; color: #fff; }
+  .msg { font-size: 20px; line-height: 1.4; text-align: center; margin: 28px 0; }
+  .big { font-size: 64px; margin: 20px 0 0; }
+  .small { font-size: 16px; opacity: .85; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="mqtt.min.js"></script>
+<script>
+'use strict';
+/* Spelerpagina: toont de knoppen van de huidige vraag en stuurt het antwoord naar de laptop (via MQTT). */
+const DEFAULT_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const L = ['A', 'B', 'C', 'D'];
+const app = document.getElementById('app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clean = v => /^[a-z0-9-]{3,30}$/.test(v || '') ? v : '';
+const q = new URLSearchParams(location.search);
+const broker = /^wss:\/\/\S+$/.test(q.get('b') || '') ? q.get('b') : DEFAULT_BROKER;
+let kamer = clean((q.get('k') || '').toLowerCase()) || clean(localStorage.getItem('kamer'));
+const dev = localStorage.getItem('dev') || (() => { const d = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('dev', d); return d; })();
+let team = null, st = null, client = null, online = false, key = '', note = '';
+const mine = {}; // slide-id → ons antwoord (alleen voor weergave)
+
+function setTeam(t) {
+  team = t;
+  if (t == null) localStorage.removeItem('team-' + kamer); else localStorage.setItem('team-' + kamer, t);
+}
+
+function connect() {
+  localStorage.setItem('kamer', kamer);
+  const saved = localStorage.getItem('team-' + kamer);
+  team = saved === null ? null : +saved;
+  const base = `chiromemeshow/${kamer}/`;
+  client = mqtt.connect(broker, { clientId: 'p-' + Math.random().toString(36).slice(2, 10), reconnectPeriod: 2000, connectTimeout: 8000 });
+  client.on('connect', () => { online = true; client.subscribe(base + 'state', { qos: 1 }); draw(); });
+  const down = () => { online = false; dot(); };
+  client.on('offline', down); client.on('close', down);
+  client.on('message', (t, p) => { try { st = JSON.parse(p.toString()); } catch { return; } draw(); });
+  window.send = o => client.publish(base + 'in', JSON.stringify({ ...o, dev, team }), { qos: 1 });
+}
+
+function dot() {
+  const d = document.querySelector('.dot');
+  if (d) { d.className = 'dot' + (online ? ' ok' : ''); d.nextSibling.textContent = online ? 'verbonden' : 'verbinden…'; }
+}
+
+// Alleen opnieuw opbouwen als er echt iets verandert (anders verdwijnt getypte tekst).
+function view(k, html) {
+  if (k === key) return false;
+  key = k;
+  const tn = team != null && st && st.teams[team] != null;
+  app.innerHTML = `<div class="top"><span><i class="dot"></i><span></span></span>${tn ? `<span>${esc(st.teams[team])} · <button class="link" data-a="leave">wissel team</button></span>` : ''}</div>` + html();
+  dot();
+  return true;
+}
+
+function draw() {
+  if (!kamer) return view('kamer', () => `<h1>Brainrot Gameshow</h1><p>Typ de kamercode die op de beamer staat:</p>
+    <input id="k" autocapitalize="off" autocomplete="off" placeholder="bv. huss-1234"><button class="o1" data-a="kamer">Verder</button>`);
+  if (!st) return view('wacht' + online, () => `<p class="msg big">${online ? '⏳' : '📡'}</p><p class="msg">${online ? 'Wachten op de quizmaster…' : 'Verbinden…'}</p>`);
+  if (team != null && (team >= st.teams.length || (st.claims[team] && st.claims[team] !== dev))) {
+    if (team < st.teams.length) note = 'Dat team is al gekoppeld aan een andere gsm. Kies opnieuw.';
+    setTeam(null);
+  }
+  if (team == null) {
+    return view('pick' + JSON.stringify([st.teams, st.claims, note]), () => `<h1>Kies je team</h1>${note ? `<p class="msg small">${esc(note)}</p>` : ''}` +
+      st.teams.map((n, i) => { const bezet = st.claims[i] && st.claims[i] !== dev; return `<button class="team" data-a="team" data-i="${i}"${bezet ? ' disabled' : ''}>${i + 1}. ${esc(n)}${bezet ? ' · bezet' : ''}</button>`; }).join(''));
+  }
+  if (st.claims[team] !== dev) { send({ t: 'join' }); return view('koppel', () => '<p class="msg big">🔗</p><p class="msg">Koppelen…</p>'); }
+  const s = st.slide;
+  const fresh = view(`q|${s.id}|${s.open}|${s.kind}|${team}|${JSON.stringify(st.teams)}`, () => question(s));
+  if (fresh && s.open && navigator.vibrate) navigator.vibrate(60);
+  const ack = document.getElementById('ack');
+  if (ack) {
+    const got = st.answered.includes(team);
+    ack.textContent = s.open ? (got ? '✅ Ontvangen! Je kan nog wijzigen tot de tijd om is.' : mine[s.id] != null ? '⏳ Versturen…' : '')
+      : (got ? '✅ Jullie antwoord was op tijd.' : mine[s.id] != null ? '⚠️ Jullie antwoord kwam niet (op tijd) aan.' : '');
+  }
+}
+
+function question(s) {
+  const head = `<h1>${esc(st.teams[team])}</h1><p class="nr">${esc(s.nr)}</p>`;
+  if (s.kind === 'none') return head + '<p class="msg big">👀</p><p class="msg">Kijk naar de beamer</p>';
+  if (!s.open) return head + `<p class="msg big">🔒</p><p class="msg">Antwoorden gesloten</p>${mine[s.id] != null ? `<p class="msg">Jullie antwoord: <b>${esc(label(s, mine[s.id]))}</b></p>` : ''}<p class="msg small" id="ack"></p>`;
+  let body = '';
+  if (s.kind === 'mc') body = s.opties.map((o, i) => `<button class="o${i}${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${s.letters ? L[i] + ' · ' : ''}${esc(o)}</button>`).join('');
+  if (s.kind === 'stem') body = '<p>Stem op een ander team:</p>' + st.teams.map((n, i) => i === team ? '' : `<button class="team${mine[s.id] === i ? ' sel' : ''}" data-a="ans" data-i="${i}">${esc(n)}</button>`).join('');
+  if (s.kind === 'open') body = `<input id="txt" maxlength="80" autocomplete="off" placeholder="Jullie antwoord" value="${esc(mine[s.id] ?? '')}"><button class="o1" data-a="send">Verstuur ✈️</button>`;
+  return head + body + '<p class="msg small" id="ack"></p>';
+}
+
+const label = (s, a) => s.kind === 'mc' ? (s.letters ? L[a] + ' · ' : '') + s.opties[a] : s.kind === 'stem' ? st.teams[a] : a;
+
+function sendText() {
+  const v = document.getElementById('txt').value.trim();
+  if (!v || !st.slide.open) return;
+  mine[st.slide.id] = v; send({ t: 'ans', slide: st.slide.id, a: v });
+  document.getElementById('ack').textContent = '⏳ Versturen…';
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]');
+  if (!b) return;
+  const a = b.dataset.a, i = +b.dataset.i;
+  if (a === 'kamer') {
+    const v = clean(document.getElementById('k').value.trim().toLowerCase());
+    if (!v) return alert('Die code klopt niet. Kijk nog eens naar de beamer.');
+    kamer = v; connect(); draw();
+  }
+  if (a === 'team') { note = ''; setTeam(i); send({ t: 'join' }); key = ''; draw(); }
+  if (a === 'leave' && confirm('Ander team kiezen?')) { send({ t: 'leave' }); setTeam(null); key = ''; draw(); }
+  if (a === 'ans' && st.slide.open) { mine[st.slide.id] = i; send({ t: 'ans', slide: st.slide.id, a: i }); key = ''; draw(); }
+  if (a === 'send') sendText();
+});
+app.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'txt') sendText(); });
+
+if (kamer) connect();
+draw();
+</script>
+</body>
+</html>
