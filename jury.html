@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0b1e">
+<link rel="icon" href="data:,">
+<title>Brainrot Gameshow · jury</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0d0b1e; color: #fff; font-family: system-ui, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  #app { max-width: 560px; margin: 0 auto; padding: 14px 14px 40px; }
+  .top { display: flex; justify-content: space-between; font-size: 14px; opacity: .85; }
+  .dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: #f55; }
+  .dot.ok { background: #22c55e; }
+  h1 { font-size: 22px; margin: 12px 0 2px; }
+  .nr { opacity: .7; margin: 0 0 8px; font-size: 14px; }
+  .vraag { font-size: 18px; margin: 6px 0; }
+  .juist { background: #FFD23F; color: #111; border-radius: 10px; padding: 8px 12px; font-weight: 800; margin: 8px 0 14px; }
+  .team { background: #1d1a45; border-radius: 14px; padding: 10px 12px; margin: 10px 0; }
+  .team .nm { font-weight: 800; font-size: 17px; }
+  .team .ant { font-size: 19px; margin: 6px 0 8px; word-break: break-word; }
+  .team .ant.leeg { opacity: .5; font-style: italic; }
+  .rij { display: flex; gap: 8px; }
+  button { flex: 1; border: 0; border-radius: 12px; padding: 14px 6px; font: inherit; font-size: 20px; font-weight: 800; background: #2a2850; color: #fff; cursor: pointer; }
+  button.ok.aan { background: #22c55e; } button.nok.aan { background: #FE2C55; } button.p.aan { background: #25F4EE; color: #111; }
+  .info { opacity: .75; font-size: 15px; margin: 8px 0; }
+  .scores { margin-top: 26px; border-top: 1px solid #333; padding-top: 10px; }
+  .sc { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 17px; }
+  .sc span { flex: 1; } .sc b { width: 44px; text-align: right; } .sc button { flex: none; width: 48px; padding: 8px; font-size: 18px; }
+  .badge { font-size: 13px; background: #9B5DE5; color: #111; border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
+</style>
+</head>
+<body>
+<div id="app"><p>Verbinden…</p></div>
+<script src="mqtt.min.js"></script>
+<script>
+'use strict';
+/* Jury-gsm: keurt tekstantwoorden goed of af en geeft memes punten. De laptop rekent Boost en All-in mee. */
+const q = new URLSearchParams(location.search);
+const ok = v => /^[a-z0-9-]{3,30}$/.test(v || '');
+const kamer = ok(q.get('k')) ? q.get('k') : '', code = ok(q.get('c')) ? q.get('c') : '';
+const broker = /^wss:\/\/\S+$/.test(q.get('b') || '') ? q.get('b') : 'wss://broker.hivemq.com:8884/mqtt';
+const app = document.getElementById('app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let st = null, online = false;
+
+if (!kamer || !code) app.innerHTML = '<p>Deze link klopt niet. Scan de jury-QR op het scorebord van de laptop (toets S).</p>';
+else {
+  const base = `chiromemeshow/${kamer}/`;
+  const client = mqtt.connect(broker, { clientId: 'jury-' + Math.random().toString(36).slice(2, 8), reconnectPeriod: 2000, connectTimeout: 8000 });
+  client.on('connect', () => { online = true; client.subscribe(base + 'jury/' + code, { qos: 1 }); draw(); });
+  client.on('offline', () => { online = false; draw(); });
+  client.on('message', (t, p) => { try { st = JSON.parse(p.toString()); } catch { return; } draw(); });
+  window.send = o => client.publish(base + 'in', JSON.stringify({ ...o, code }), { qos: 1 });
+}
+
+function draw() {
+  const top = `<div class="top"><span><i class="dot${online ? ' ok' : ''}"></i>${online ? 'verbonden' : 'verbinden…'}</span><span>⚖️ jury</span></div>`;
+  if (!st) return app.innerHTML = top + '<p class="info">Wachten op de laptop… (staat de quiz open en is de gsm-modus verbonden?)</p>';
+  const s = st.slide, tekst = s.type === 'open', meme = s.type === 'memetoon';
+  let h = top + `<h1>${esc(s.ronde)}</h1><p class="nr">${esc(s.nr ? 'vraag ' + s.nr : s.type)}</p>`;
+  if (s.vraag) h += `<p class="vraag">${esc(s.vraag)}</p>`;
+  if (s.antwoord) h += `<div class="juist">Juist: ${esc(s.antwoord)}${s.punten > 1 ? ` (×${s.punten} punten)` : ''}</div>`;
+  if (tekst) h += '<p class="info">Keur elk antwoord goed of af. Ook teams op papier (zonder gsm-antwoord) kun je hier beoordelen.</p>';
+  else if (meme) h += '<p class="info">Geef elke meme 0, 1 of 2 punten.</p>';
+  else if (['mc', 'echtfake'].includes(s.type)) h += '<p class="info">Meerkeuze: de punten gaan automatisch bij Spatie op de laptop.</p>';
+  else h += '<p class="info">Niets te beoordelen op deze slide.</p>';
+  if (tekst || meme || ['mc', 'echtfake', 'stem'].includes(s.type)) h += st.teams.map((t, i) => {
+    const badges = (t.boost ? '<span class="badge">🃏 ×2</span>' : '') + (t.allin ? '<span class="badge">🎲 all-in</span>' : '');
+    const knoppen = tekst ? `<div class="rij"><button class="ok${t.oordeel === 'ok' ? ' aan' : ''}" data-i="${i}" data-v="ok">✅ juist</button><button class="nok${t.oordeel === 'nok' ? ' aan' : ''}" data-i="${i}" data-v="nok">❌ fout</button></div>`
+      : meme ? `<div class="rij">${[0, 1, 2].map(p => `<button class="p${t.oordeel === p ? ' aan' : ''}" data-i="${i}" data-v="${p}">${p}</button>`).join('')}</div>` : '';
+    return `<div class="team"><div class="nm">${esc(t.naam)}${badges}</div><div class="ant${t.antwoord == null ? ' leeg' : ''}">${esc(t.antwoord ?? 'geen gsm-antwoord')}</div>${knoppen}</div>`;
+  }).join('');
+  h += `<div class="scores"><p class="info">Scores (correctie: ±1)</p>${st.teams.map((t, i) => `<div class="sc"><span>${esc(t.naam)}</span><b>${t.score}</b><button data-adj="-1" data-i="${i}">−</button><button data-adj="1" data-i="${i}">+</button></div>`).join('')}</div>`;
+  app.innerHTML = h;
+}
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || !st) return;
+  const i = +b.dataset.i;
+  if (b.dataset.adj) return send({ t: 'adj', team: i, d: +b.dataset.adj });
+  const v = b.dataset.v === 'ok' || b.dataset.v === 'nok' ? b.dataset.v : +b.dataset.v;
+  send({ t: 'judge', slide: st.slide.id, team: i, v });
+});
+</script>
+</body>
+</html>
